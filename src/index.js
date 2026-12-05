@@ -38,6 +38,36 @@ for (const file of fs.readdirSync(path.join(__dirname, 'events')).filter((f) => 
 client.on(Events.Error, (e) => console.error('[client error]', e));
 client.on(Events.Warn, (m) => console.warn('[client warn]', m));
 client.on(Events.ShardDisconnect, (ev, id) => console.warn(`[shard ${id}] disconnected (code ${ev && ev.code})`));
+let debugBudget = 40;
+client.on(Events.Debug, (m) => {
+  if (debugBudget <= 0 || !/Shard|Gateway|Identif|Hello|Session|Connect|Ready/i.test(m)) return;
+  debugBudget -= 1;
+  console.log('[debug]', String(m).split(process.env.TOKEN).join('***').slice(0, 200));
+});
+
+// Tells you in one line WHY login would hang: bad token, blocked IP, or no network.
+async function preflight() {
+  console.log(`ℹ️ Node ${process.version}`);
+  try {
+    const res = await fetch('https://discord.com/api/v10/users/@me', {
+      headers: { Authorization: `Bot ${process.env.TOKEN}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const text = await res.text();
+    if (res.status === 200) {
+      console.log(`✅ Discord reachable and TOKEN valid (bot: ${JSON.parse(text).username})`);
+    } else if (res.status === 401) {
+      console.error('❌ Discord says the TOKEN is INVALID (401). Reset it in Developer Portal → Bot and paste the new one in Render.');
+    } else if (res.status === 429 || /cloudflare|1015|banned/i.test(text)) {
+      console.error(`❌ Discord/Cloudflare is blocking this host's IP (status ${res.status}). Redeploy to get another IP or change host.`);
+    } else {
+      console.error(`❌ Unexpected Discord response ${res.status}: ${text.slice(0, 200)}`);
+    }
+  } catch (e) {
+    console.error('❌ Could not reach discord.com from this host:', e.message);
+  }
+}
+
 const loginWatchdog = setTimeout(() => {
   console.error('⚠️ Not logged in to Discord after 45s. Check: TOKEN is the Bot token, Node version is 20/22, Server Members Intent is ON.');
 }, 45_000);
@@ -55,6 +85,7 @@ app.listen(process.env.PORT || 3000, () => console.log(`🌐 Keep-Alive server o
   try {
     await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 15_000 });
     console.log('✅ Connected to MongoDB');
+    await preflight();
     await client.login(process.env.TOKEN);
   } catch (err) {
     console.error('❌ Startup error:', err);
